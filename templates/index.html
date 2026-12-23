@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Resume & Job Matcher</title>
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: #f4f7f9; color: #333; margin: 0; padding: 20px; }
+        .container { max-width: 850px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); }
+        h1 { text-align: center; color: #1a73e8; margin-bottom: 5px; }
+        p.subtitle { text-align: center; color: #666; margin-bottom: 25px; }
+        .form-group { margin-bottom: 18px; }
+        label { display: block; font-weight: 600; margin-bottom: 6px; }
+        input[type="file"], textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 14px; }
+        textarea { height: 130px; resize: vertical; }
+        button.btn-primary { width: 100%; padding: 12px; background: #1a73e8; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; transition: 0.2s; }
+        button.btn-primary:hover { background: #1557b0; }
+        button.btn-primary:disabled { background: #9bbcf0; cursor: not-allowed; }
+        
+        /* Result Box */
+        .result-card { display: none; margin-top: 25px; padding: 20px; border-radius: 10px; background: #f8fbff; border: 1px solid #d0e2ff; }
+        .score-badge { display: inline-block; font-size: 24px; font-weight: bold; color: #fff; background: #1a73e8; padding: 8px 18px; border-radius: 50px; margin-bottom: 15px; }
+        .skills-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 10px; }
+        .skill-box { background: #fff; padding: 12px; border-radius: 8px; border: 1px solid #e0e0e0; }
+        .tag { display: inline-block; padding: 4px 10px; border-radius: 15px; font-size: 12px; margin: 3px; font-weight: 500; }
+        .tag-match { background: #e6f4ea; color: #137333; }
+        .tag-miss { background: #fce8e6; color: #c5221f; }
+
+        /* History Section */
+        .history-section { margin-top: 35px; border-top: 2px solid #eee; padding-top: 20px; }
+        .history-item { display: flex; justify-content: space-between; align-items: center; background: #fafafa; padding: 12px 15px; border: 1px solid #e5e5e5; border-radius: 8px; margin-bottom: 10px; }
+        .btn-delete { background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+        .btn-delete:hover { background: #b02a37; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>AI Resume & JD Analyzer</h1>
+    <p class="subtitle">Upload your PDF resume and job description to get an instant ATS match report</p>
+
+    <form id="analyzeForm">
+        <div class="form-group">
+            <label for="resumeFile">1. Upload Resume (PDF only)</label>
+            <input type="file" id="resumeFile" accept="application/pdf" required>
+        </div>
+        <div class="form-group">
+            <label for="jobDesc">2. Paste Target Job Description</label>
+            <textarea id="jobDesc" placeholder="Paste the job requirements, skills, and role details here..." required minlength="20"></textarea>
+        </div>
+        <button type="submit" class="btn-primary" id="submitBtn">Analyze Resume</button>
+    </form>
+
+    <!-- Result Display -->
+    <div class="result-card" id="resultCard">
+        <div class="score-badge" id="matchScore">Match: 0%</div>
+        <p id="summaryFeedback" style="line-height: 1.5; color: #444;"></p>
+        <div class="skills-grid">
+            <div class="skill-box">
+                <h4 style="margin-top:0; color:#137333;">Matched Skills</h4>
+                <div id="matchedSkills"></div>
+            </div>
+            <div class="skill-box">
+                <h4 style="margin-top:0; color:#c5221f;">Missing Skills</h4>
+                <div id="missingSkills"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Past History from PostgreSQL -->
+    <div class="history-section">
+        <h3>Recent Analyses (PostgreSQL History)</h3>
+        <div id="historyList"><p style="color:#777;">Loading history...</p></div>
+    </div>
+</div>
+
+<script>
+    const form = document.getElementById('analyzeForm');
+    const submitBtn = document.getElementById('submitBtn');
+    const resultCard = document.getElementById('resultCard');
+
+    // Load History on Page Load
+    async function loadHistory() {
+        const res = await fetch('/history');
+        const data = await res.json();
+        const historyList = document.getElementById('historyList');
+        if (data.length === 0) {
+            historyList.innerHTML = '<p style="color:#777;">No past analyses found.</p>';
+            return;
+        }
+        historyList.innerHTML = data.map(item => `
+            <div class="history-item">
+                <div>
+                    <strong>${item.filename}</strong> — <span style="color:#1a73e8; font-weight:bold;">${item.match_percentage}% Match</span><br>
+                    <small style="color:#666;">${new Date(item.created_at).toLocaleString()}</small>
+                </div>
+                <button class="btn-delete" onclick="deleteRecord(${item.id})">Delete</button>
+            </div>
+        `).join('');
+    }
+
+    // Delete Record
+    async function deleteRecord(id) {
+        if (!confirm('Delete this record?')) return;
+        await fetch(`/history/${id}`, { method: 'DELETE' });
+        loadHistory();
+    }
+
+    // Handle Form Submit
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fileInput = document.getElementById('resumeFile');
+        const jobDesc = document.getElementById('jobDesc').value;
+
+        const formData = new FormData();
+        formData.append('resume', fileInput.files[0]);
+        formData.append('job_description', jobDesc);
+
+        submitBtn.disabled = true;
+        submitBtn.innerText = 'Analyzing with AI... Please wait';
+
+        try {
+            const response = await fetch('/analyze-resume', {
+                method: 'POST',
+                body: formData
+            });
+            const data = await response.json();
+
+            if (!response.ok) {
+                alert(data.detail || 'Something went wrong');
+                return;
+            }
+
+            document.getElementById('matchScore').innerText = `ATS Match Score: ${data.match_percentage}%`;
+            document.getElementById('summaryFeedback').innerText = data.summary_feedback;
+            document.getElementById('matchedSkills').innerHTML = data.matched_skills.map(s => `<span class="tag tag-match">${s}</span>`).join('');
+            document.getElementById('missingSkills').innerHTML = data.missing_skills.map(s => `<span class="tag tag-miss">${s}</span>`).join('');
+
+            resultCard.style.display = 'block';
+            loadHistory();
+        } catch (err) {
+            alert('Error connecting to server.');
+        } finally {
+            submitBtn.disabled = false;
+            submitBtn.innerText = 'Analyze Resume';
+        }
+    });
+
+    loadHistory();
+</script>
+
+</body>
+</html>
